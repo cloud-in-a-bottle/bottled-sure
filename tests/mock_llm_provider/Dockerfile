@@ -1,0 +1,3 @@
+FROM docker.io/library/python:3.12-alpine
+COPY server.py /server.py
+CMD ["python", "-u", "/server.py"]

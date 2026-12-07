@@ -1,0 +1,21 @@
+# A stand-in for the Bifrost app in tests: provides the same openai-compat service with canned answers.
+[app]
+name = "mock-llm"
+version = "0.1.0"
+description = "Mock openai-compat LLM service (bottled-sure tests)"
+
+[runtime.container]
+image = "Dockerfile"
+port = 8080
+
+[routing]
+health_check = "/health"
+
+[resources]
+memory_mb = 64
+cpu_cores = 0.1
+
+[[services.v2.provides]]
+service = "github.com/imbue-openhost/openhost-bifrost-llm-gateway/services/openai-compat"
+version = "0.1.0"
+endpoint = "/service/"
