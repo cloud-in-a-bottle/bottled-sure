@@ -1,0 +1,39 @@
+# Cloud in a Bottle packaging CI (bottled-sure only, not part of upstream Sure).
+#
+# Upstream's own workflows are kept in the tree (so upstream merges stay exact) but disabled in this repo; upstream
+# already ran its Rails suite on the release we merge. This builds bottle/Dockerfile and tests our layer through the
+# real Cloud in a Bottle router (tests/).
+name: Bottle CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: cloud-in-a-bottle/app-template/.github/workflows/app-test.yml@main
+    with:
+      # bundle install + assets:precompile, then initdb + db:prepare on first boot.
+      timeout-minutes: 90
+
+  # An upstream merge can add workflows, which GitHub enables by default. Turn off everything that isn't ours.
+  disable-upstream-workflows:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Disable upstream workflows
+        run: |
+          gh workflow list --all --json id,path,state \
+            --jq '.[] | select(.state == "active" and (.path | startswith(".github/workflows/bottle-") | not)) | .id' \
+          | while read -r id; do gh workflow disable "$id"; done

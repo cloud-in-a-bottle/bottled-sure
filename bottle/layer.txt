@@ -1,0 +1,12 @@
+# Every path the Cloud in a Bottle packaging adds on top of upstream Sure. bottle/sync-upstream.sh rebuilds the tree
+# as "upstream release + exactly these paths", so:
+#   - the packaging must only ADD files. Never edit an upstream file: the next sync would silently drop the edit.
+#   - a new packaging file must be listed here, or the next sync deletes it.
+bottle
+cloudinabottle.toml
+pyproject.toml
+uv.lock
+tests
+app/controllers/concerns/bottle_owner_sso.rb
+config/initializers/bottle.rb
+.github/workflows/bottle-ci.yml

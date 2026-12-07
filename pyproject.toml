@@ -1,0 +1,28 @@
+# Cloud in a Bottle packaging tests for bottled-sure (not part of upstream Sure). See bottle/README.md.
+[project]
+name = "bottled-sure"
+version = "0.1.0"
+description = "Cloud in a Bottle packaging tests for Sure"
+requires-python = "==3.12.*"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-playwright",
+    "playwright",
+    "httpx>=0.27",
+    "requests",
+    "openhost[test-harness] @ git+https://github.com/cloud-in-a-bottle/cloud-in-a-bottle@main",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+addopts = "-v"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 119
+include = ["tests/**/*.py"]
