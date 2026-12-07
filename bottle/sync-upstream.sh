@@ -39,7 +39,7 @@ git read-tree -u --reset "${tag}"
 git checkout HEAD -- "${layer[@]}"
 mapfile -t removed < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' bottle/removed.txt | grep -v '^$')
 for path in "${removed[@]}"; do
-  git rm -rq --ignore-unmatch -- "${path}"
+  git rm -rqf --ignore-unmatch -- "${path}"
 done
 
 ruby_version="$(tr -d '[:space:]' < .ruby-version)"
