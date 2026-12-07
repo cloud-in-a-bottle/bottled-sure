@@ -1,0 +1,6 @@
+# Upstream paths this fork deletes. bottle/sync-upstream.sh removes them again after every upstream merge.
+# Keep this list short: only files that do harm here, not ones that are merely unused.
+
+# Dependabot version updates would open PRs editing upstream files, which the next sync reverts. (Dependabot security
+# updates are enforced by an org security configuration and can't be turned off per repo; close their PRs.)
+.github/dependabot.yml

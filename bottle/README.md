@@ -15,7 +15,7 @@ commit. The top-level `README.md` is upstream's.
 | `app/controllers/concerns/bottle_owner_sso.rb`, `config/initializers/bottle.rb` | owner sign-in (below); inert unless `BOTTLE_OWNER_SSO=true`, which only `bottle/Dockerfile` sets |
 | `tests/`, `pyproject.toml`, `uv.lock` | integration tests through the real router, using the Cloud in a Bottle test harness |
 | `.github/workflows/bottle-ci.yml` | runs those tests; disables upstream's workflows in this repo |
-| `bottle/sync-upstream.sh`, `bottle/layer.txt` | upstream sync (below) |
+| `bottle/sync-upstream.sh`, `bottle/layer.txt`, `bottle/removed.txt` | upstream sync (below); `removed.txt` lists the few upstream files we delete (`.github/dependabot.yml`) |
 
 ### Data
 
@@ -68,7 +68,7 @@ bottle/sync-upstream.sh <tag>
 git push -u origin HEAD && gh pr create --fill
 ```
 
-The script makes one merge commit whose tree is exactly upstream's tag plus our layer, so there are never conflicts to
+The script makes one merge commit whose tree is exactly upstream's tag plus our layer (minus `removed.txt`), so there are never conflicts to
 resolve. It also bumps the minor app version and syncs `RUBY_VERSION` in `bottle/Dockerfile`, and lists upstream
 changes to files our packaging mirrors or depends on (`Dockerfile`, `bin/docker-entrypoint`, the database, Puma,
 Sidekiq and auth code). Check those diffs against `bottle/Dockerfile`, `bottle/start.sh` and `BottleOwnerSso`, and bump

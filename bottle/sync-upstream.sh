@@ -5,7 +5,7 @@
 #
 # Run it on a fresh branch off main. It makes one merge commit whose parents are our previous main and the upstream
 # tag (so upstream stays an ancestor and GitHub keeps counting this as a fork), and whose tree is exactly the upstream
-# tag plus the paths in bottle/layer.txt. Because our packaging only adds files, there is nothing to resolve by hand.
+# tag plus the paths in bottle/layer.txt, minus the paths in bottle/removed.txt. Because our packaging only adds files, there is nothing to resolve by hand.
 # It also keeps bottle/Dockerfile's RUBY_VERSION in step with .ruby-version and bumps the minor [app] version in
 # cloudinabottle.toml.
 set -euo pipefail
@@ -37,6 +37,10 @@ done
 git merge --quiet --no-ff --no-commit -s ours -m "Merge upstream Sure ${tag}" "${tag}"
 git read-tree -u --reset "${tag}"
 git checkout HEAD -- "${layer[@]}"
+mapfile -t removed < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' bottle/removed.txt | grep -v '^$')
+for path in "${removed[@]}"; do
+  git rm -rq --ignore-unmatch -- "${path}"
+done
 
 ruby_version="$(tr -d '[:space:]' < .ruby-version)"
 sed -i -E "s/^ARG RUBY_VERSION=.*/ARG RUBY_VERSION=${ruby_version}/" bottle/Dockerfile
