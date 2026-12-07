@@ -2,6 +2,7 @@
 nobody else gets in."""
 
 import subprocess
+import time
 
 import httpx
 import requests
@@ -60,11 +61,8 @@ def test_sure_cookie_does_not_shadow_router_cookie(stack: OpenhostStack) -> None
     assert "session_token" not in names, names
 
 
-def test_owner_user_is_a_single_super_admin(stack: OpenhostStack) -> None:
-    stack.owner_session.get(f"{stack.url}/", timeout=60)
-    stack.owner_session.get(f"{stack.url}/", timeout=60)
-    query = "SELECT count(*), string_agg(role, ',') FROM users"
-    out = subprocess.run(
+def _psql(stack: OpenhostStack, query: str) -> str:
+    return subprocess.run(
         [
             "podman", "exec", stack.container_name,
             "setpriv", "--reuid=postgres", "--regid=postgres", "--init-groups",
@@ -74,4 +72,39 @@ def test_owner_user_is_a_single_super_admin(stack: OpenhostStack) -> None:
         capture_output=True,
         text=True,
     ).stdout.strip()
+
+
+def test_owner_user_is_a_single_super_admin(stack: OpenhostStack) -> None:
+    stack.owner_session.get(f"{stack.url}/", timeout=60)
+    stack.owner_session.get(f"{stack.url}/", timeout=60)
+    out = _psql(stack, "SELECT count(*), string_agg(role, ',') FROM users")
     assert out == "1|super_admin", out
+
+
+def test_ai_uses_the_llm_service(stack: OpenhostStack) -> None:
+    session = stack.owner_session
+    session.get(f"{stack.url}/", timeout=60)
+    # The model setting is seeded with the newest Sonnet the service lists, shortly after boot.
+    deadline = time.monotonic() + 180
+    while True:
+        settings_page = session.get(f"{stack.url}/settings/hosting", timeout=60)
+        assert settings_page.status_code == 200, settings_page.text[:2000]
+        if "anthropic/claude-sonnet-5-5" in settings_page.text:
+            break
+        assert time.monotonic() < deadline, "the AI model setting was never seeded"
+        time.sleep(5)
+    assert "Successfully configured through environment variables" in settings_page.text
+
+    # Sure's admin pages want a finished onboarding; skip it.
+    _psql(stack, "UPDATE users SET onboarded_at = now() WHERE onboarded_at IS NULL")
+    # Sure's own AI health check makes a real chat completion through the router to the provider.
+    status = session.get(f"{stack.url}/admin/system_health/ai_status", params={"refresh_ai_health": "1"}, timeout=120)
+    assert status.status_code == 200, status.text[:2000]
+
+    seen = session.get(f"{stack.url_for('mock-llm')}/requests", timeout=30).json()
+    completions = [r for r in seen if r["path"] == "/service/openai/v1/chat/completions"]
+    assert completions, seen
+    assert all(r["consumer"] == "sure" for r in seen), seen
+    assert {r["model"] for r in completions} == {"anthropic/claude-sonnet-5-5"}, completions
+    # The router strips the app token Sure sends, so the provider never sees it.
+    assert not any(r["authorization_forwarded"] for r in seen), seen

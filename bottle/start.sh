@@ -105,6 +105,56 @@ ln -s "${STORAGE_DIR}" /rails/storage
 
 cd /rails
 
+# --- LLM: the Cloud in a Bottle `llm` service (eg the Bifrost app), when there is one -------------------------------
+# cloudinabottle.toml consumes it as shortname "llm". If it answers at boot, Sure's OpenAI-compatible provider is
+# pointed at it through the router. The router authenticates the app token from X-OpenHost-Authorization (sent via
+# OPENAI_EXTRA_HEADERS) and also from Authorization (OPENAI_ACCESS_TOKEN, which Sure's health probes send alone), and
+# strips both before the provider sees the request. The env vars lock only those three settings in Sure's UI: the model
+# stays a normal setting, seeded once below.
+LLM_BASE="${BOTTLE_ROUTER_URL:-}/api/services/v2/call/llm/openai/v1"
+LLM_MODELS_FILE="$(mktemp)"
+
+# Prints available, unavailable (no provider, or the grant is missing) or unknown (anything else, eg the provider is
+# restarting).
+llm_state() {
+  [ -n "${BOTTLE_ROUTER_URL:-}" ] && [ -n "${BOTTLE_APP_TOKEN:-}" ] || { echo unavailable; return; }
+  local code
+  code="$(curl -sS -o "${LLM_MODELS_FILE}" -w '%{http_code}' --max-time 15 \
+    -H "X-OpenHost-Authorization: Bearer ${BOTTLE_APP_TOKEN}" "${LLM_BASE}/models" 2>/dev/null)" || code=000
+  case "${code}" in
+    200) echo available ;;
+    403)
+      if grep -q '"grant_url"' "${LLM_MODELS_FILE}" 2>/dev/null; then
+        log "The llm service needs the full_access grant; approve it for this app in Cloud in a Bottle" >&2
+      fi
+      echo unavailable ;;
+    503) echo unavailable ;;
+    *) echo unknown ;;
+  esac
+}
+
+# The newest Sonnet, else the newest GPT-5 / GPT-4.1 / GPT-4o, else the first model listed.
+llm_pick_model() {
+  ruby -rjson -e '
+    ids = JSON.parse(File.read(ARGV[0])).fetch("data", []).map { _1["id"].to_s }.reject(&:empty?)
+    key = ->(id) { id.scan(/\d+/).map(&:to_i) }
+    pick = [/claude-sonnet/, /gpt-5/, /gpt-4\.1/, /gpt-4o/].lazy.map { |re| ids.grep(re).max_by(&key) }.find(&:itself)
+    puts(pick || ids.first.to_s)
+  ' "${LLM_MODELS_FILE}" 2>/dev/null || true
+}
+
+LLM_BOOT_STATE="$(llm_state)"
+LLM_DEFAULT_MODEL=""
+if [ "${LLM_BOOT_STATE}" = available ]; then
+  export OPENAI_URI_BASE="${LLM_BASE}"
+  export OPENAI_ACCESS_TOKEN="${BOTTLE_APP_TOKEN}"
+  export OPENAI_EXTRA_HEADERS="{\"X-OpenHost-Authorization\": \"Bearer ${BOTTLE_APP_TOKEN}\"}"
+  LLM_DEFAULT_MODEL="$(llm_pick_model)"
+  log "Using the llm service for AI (default model: ${LLM_DEFAULT_MODEL:-none listed})"
+else
+  log "No llm service (${LLM_BOOT_STATE}); Sure's AI stays as configured in its own settings"
+fi
+
 # --- 3. Puma ---------------------------------------------------------------------------------------------------------
 # Upstream's entrypoint enables jemalloc and runs db:prepare before exec'ing the server.
 log "Preparing the database and starting Puma on :${APP_PORT}"
@@ -118,14 +168,38 @@ WEB_PID=$!
     if ! kill -0 "${WEB_PID}" 2>/dev/null; then exit 1; fi
     sleep 2
   done
+  if [ -n "${LLM_DEFAULT_MODEL}" ]; then
+    # Seed the model setting once; after that it is the owner's to change in Sure's self-hosting settings.
+    as_rails env BOTTLE_LLM_DEFAULT_MODEL="${LLM_DEFAULT_MODEL}" ./bin/rails runner '
+      if Setting.openai_model.blank?
+        Setting.openai_model = ENV.fetch("BOTTLE_LLM_DEFAULT_MODEL")
+        puts "[bottle] Set the AI model to #{Setting.openai_model}"
+      end
+    ' || log "Could not seed the AI model setting"
+  fi
   log "Starting Sidekiq"
   exec setpriv --reuid=rails --regid=rails --init-groups env HOME=/home/rails ./bin/docker-entrypoint bundle exec sidekiq
 ) &
 WORKER_PID=$!
 
+# Restart (by exiting: the platform restarts the container) when the llm service comes or goes, so the AI settings
+# above follow it. Two agreeing checks in a row, so a provider that is just restarting doesn't bounce Sure.
+(
+  previous=""
+  while sleep 300; do
+    state="$(llm_state)"
+    if [ "${state}" != unknown ] && [ "${state}" != "${LLM_BOOT_STATE}" ] && [ "${state}" = "${previous}" ]; then
+      log "The llm service is now ${state} (was ${LLM_BOOT_STATE} at boot); restarting to pick that up"
+      exit 0
+    fi
+    previous="${state}"
+  done
+) &
+LLM_WATCH_PID=$!
+
 terminate() {
   log "Shutting down"
-  kill -TERM "${WORKER_PID}" "${WEB_PID}" 2>/dev/null || true
+  kill -TERM "${LLM_WATCH_PID}" "${WORKER_PID}" "${WEB_PID}" 2>/dev/null || true
   wait "${WORKER_PID}" "${WEB_PID}" 2>/dev/null || true
   kill -TERM "${REDIS_PID}" 2>/dev/null || true
   # SIGINT is Postgres' "fast" shutdown.
@@ -135,6 +209,6 @@ terminate() {
 }
 trap 'terminate 0' TERM INT
 
-wait -n "${WEB_PID}" "${WORKER_PID}" "${REDIS_PID}" "${PG_PID}" || true
+wait -n "${WEB_PID}" "${WORKER_PID}" "${REDIS_PID}" "${PG_PID}" "${LLM_WATCH_PID}" || true
 log "A supervised process exited; tearing down"
 terminate 1

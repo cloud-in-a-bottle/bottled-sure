@@ -32,3 +32,11 @@ cpu_cores = 1.0
 app_data = true
 # Redis (Sidekiq queues and cache): recreatable.
 app_temp_data = true
+
+# Optional: an LLM gateway (eg the Bifrost app). When one is installed, Sure's AI features use it automatically; see
+# "AI" in bottle/README.md. Without one, Sure runs as usual with AI off.
+[[services.v2.consumes]]
+service = "github.com/imbue-openhost/openhost-bifrost-llm-gateway/services/openai-compat"
+shortname = "llm"
+version = ">=0.1.0"
+grants = ["full_access"]

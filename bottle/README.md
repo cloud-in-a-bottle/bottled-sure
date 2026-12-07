@@ -46,6 +46,21 @@ through. Neither can the Sure mobile app or desktop app, or API clients, for the
 adding `public_paths` (eg `/api/`, `/oauth/`, `/sessions/`, `/assets/`), which exposes Sure's own sign-in and API to the
 internet, so think it through and test it before doing so.
 
+### AI
+
+The manifest consumes the `llm` service (the [Bifrost app](https://github.com/cloud-in-a-bottle/bottled-bifrost)'s
+OpenAI-compatible gateway) with the `full_access` grant. At boot, `start.sh` asks the service for its model list:
+
+- If it answers, Sure's OpenAI-compatible provider is pointed at it through the router (`OPENAI_URI_BASE`, plus the
+  app token as `OPENAI_ACCESS_TOKEN` and in `OPENAI_EXTRA_HEADERS`; the router strips the token before the gateway
+  sees the request). Those three settings show as set by the environment in Sure's self-hosting settings. The model is
+  seeded once, with the newest Sonnet (else GPT model) the gateway lists, and stays editable there.
+- If there is no provider, or the grant hasn't been approved, Sure's AI settings are left alone.
+- Every 5 minutes it checks again; when the service has come or gone (two checks in a row), the container exits and
+  the platform restarts it, so installing or removing Bifrost is picked up without a manual reload.
+
+Each user still opts in to AI in Sure itself. Sure's embeddings and vector store aren't wired to the service.
+
 ## Development
 
 ```bash
