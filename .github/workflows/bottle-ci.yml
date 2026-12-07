@@ -35,5 +35,5 @@ jobs:
       - name: Disable upstream workflows
         run: |
           gh workflow list --all --json id,path,state \
-            --jq '.[] | select(.state == "active" and (.path | startswith(".github/workflows/bottle-") | not)) | .id' \
+            --jq '.[] | select(.state == "active" and (.path | startswith(".github/workflows/")) and (.path | startswith(".github/workflows/bottle-") | not)) | .id' \
           | while read -r id; do gh workflow disable "$id"; done
