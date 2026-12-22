@@ -6,6 +6,7 @@
 #   2. Redis on loopback, data on the app's temp data dir.
 #   3. Puma via upstream's bin/docker-entrypoint (which runs db:prepare first) on :8080.
 #   4. Sidekiq, once Puma answers /up (so migrations have run).
+# It also dumps the database to a file every few hours, for backups.
 #
 # If any of them exits, the container exits and Cloud in a Bottle restarts it.
 set -euo pipefail
@@ -20,6 +21,8 @@ PG_DB="sure_production"
 PG_USER="sure"
 REDIS_DIR="${TEMP_DIR}/redis"
 STORAGE_DIR="${DATA_DIR}/storage"
+DUMP_DIR="${DATA_DIR}/backups"
+DUMP_INTERVAL_SECS=$((6 * 60 * 60))
 APP_PORT=8080
 
 # setpriv keeps the environment (unlike su/runuser), which the Rails processes need.
@@ -27,9 +30,9 @@ as_user() { local u="$1"; shift; setpriv --reuid="$u" --regid="$u" --init-groups
 as_postgres() { as_user postgres "$@"; }
 as_rails() { as_user rails "$@"; }
 
-mkdir -p "${PGDATA}" "${PG_SOCKET_DIR}" "${REDIS_DIR}" "${STORAGE_DIR}"
-chmod 0700 "${PGDATA}"
-chown postgres:postgres "${PGDATA}" "${PG_SOCKET_DIR}"
+mkdir -p "${PGDATA}" "${PG_SOCKET_DIR}" "${REDIS_DIR}" "${STORAGE_DIR}" "${DUMP_DIR}"
+chmod 0700 "${PGDATA}" "${DUMP_DIR}"
+chown postgres:postgres "${PGDATA}" "${PG_SOCKET_DIR}" "${DUMP_DIR}"
 chown redis:redis "${REDIS_DIR}"
 chown -R rails:rails "${STORAGE_DIR}"
 
@@ -197,9 +200,33 @@ WORKER_PID=$!
 ) &
 LLM_WATCH_PID=$!
 
+# --- Database dumps --------------------------------------------------------------------------------------------------
+# File-level backups copy the data dir while Postgres is writing to it, which can leave a cluster that doesn't start.
+# The dump is always a consistent copy. It is left uncompressed so that incremental backups can deduplicate it.
+dump_database() {
+  local dump="${DUMP_DIR}/${PG_DB}.dump"
+  if as_postgres pg_dump -h "${PG_SOCKET_DIR}" -d "${PG_DB}" --format=custom --compress=none --file="${dump}.tmp" \
+    && mv "${dump}.tmp" "${dump}"; then
+    log "Dumped the database to ${dump}"
+  else
+    log "WARNING: could not dump the database; ${dump} is missing or out of date"
+    rm -f "${dump}.tmp"
+  fi
+}
+
+(
+  # The first dump waits for migrations.
+  until curl -fsS -o /dev/null "http://127.0.0.1:${APP_PORT}/up" 2>/dev/null; do sleep 2; done
+  while true; do
+    dump_database
+    sleep "${DUMP_INTERVAL_SECS}"
+  done
+) &
+DUMP_PID=$!
+
 terminate() {
   log "Shutting down"
-  kill -TERM "${LLM_WATCH_PID}" "${WORKER_PID}" "${WEB_PID}" 2>/dev/null || true
+  kill -TERM "${LLM_WATCH_PID}" "${DUMP_PID}" "${WORKER_PID}" "${WEB_PID}" 2>/dev/null || true
   wait "${WORKER_PID}" "${WEB_PID}" 2>/dev/null || true
   kill -TERM "${REDIS_PID}" 2>/dev/null || true
   # SIGINT is Postgres' "fast" shutdown.
