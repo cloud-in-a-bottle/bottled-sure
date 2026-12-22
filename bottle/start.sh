@@ -29,6 +29,8 @@ APP_PORT=8080
 as_user() { local u="$1"; shift; setpriv --reuid="$u" --regid="$u" --init-groups env HOME="$(getent passwd "$u" | cut -d: -f6)" "$@"; }
 as_postgres() { as_user postgres "$@"; }
 as_rails() { as_user rails "$@"; }
+# For background processes: replaces the subshell that `&` makes, so that $! is the process itself and gets our signals.
+exec_as() { local u="$1"; shift; exec setpriv --reuid="$u" --regid="$u" --init-groups env HOME="$(getent passwd "$u" | cut -d: -f6)" "$@"; }
 
 mkdir -p "${PGDATA}" "${PG_SOCKET_DIR}" "${REDIS_DIR}" "${STORAGE_DIR}" "${DUMP_DIR}"
 chmod 0700 "${PGDATA}" "${DUMP_DIR}"
@@ -69,7 +71,7 @@ if [ "${cluster_major}" != "${PG_MAJOR}" ]; then
 fi
 
 log "Starting Postgres"
-as_postgres postgres -D "${PGDATA}" &
+exec_as postgres postgres -D "${PGDATA}" &
 PG_PID=$!
 for _ in $(seq 1 120); do
   as_postgres pg_isready -q -h "${PG_SOCKET_DIR}" && break
@@ -90,7 +92,7 @@ unset POSTGRES_PASSWORD
 
 # --- 2. Redis --------------------------------------------------------------------------------------------------------
 log "Starting Redis"
-as_user redis redis-server --bind 127.0.0.1 --port 6379 --dir "${REDIS_DIR}" \
+exec_as redis redis-server --bind 127.0.0.1 --port 6379 --dir "${REDIS_DIR}" \
   --save 60 1 --appendonly no --protected-mode yes --loglevel warning &
 REDIS_PID=$!
 export REDIS_URL="redis://127.0.0.1:6379/1"
@@ -161,7 +163,7 @@ fi
 # --- 3. Puma ---------------------------------------------------------------------------------------------------------
 # Upstream's entrypoint enables jemalloc and runs db:prepare before exec'ing the server.
 log "Preparing the database and starting Puma on :${APP_PORT}"
-as_rails ./bin/docker-entrypoint ./bin/rails server &
+exec_as rails ./bin/docker-entrypoint ./bin/rails server &
 WEB_PID=$!
 
 # --- 4. Sidekiq ------------------------------------------------------------------------------------------------------
@@ -181,7 +183,7 @@ WEB_PID=$!
     ' || log "Could not seed the AI model setting"
   fi
   log "Starting Sidekiq"
-  exec setpriv --reuid=rails --regid=rails --init-groups env HOME=/home/rails ./bin/docker-entrypoint bundle exec sidekiq
+  exec_as rails ./bin/docker-entrypoint bundle exec sidekiq
 ) &
 WORKER_PID=$!
 
