@@ -81,6 +81,36 @@ def test_owner_user_is_a_single_super_admin(stack: OpenhostStack) -> None:
     assert out == "1|super_admin", out
 
 
+def test_database_dump_restores(stack: OpenhostStack) -> None:
+    def as_postgres(*command: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "podman", "exec", "-e", "PGHOST=/run/sure-postgres", stack.container_name,
+                "setpriv", "--reuid=postgres", "--regid=postgres", "--init-groups", *command,
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    dump = "/data/app_data/sure/backups/sure_production.dump"
+    deadline = time.monotonic() + 120
+    while as_postgres("test", "-f", dump).returncode != 0:
+        assert time.monotonic() < deadline, "the database was never dumped"
+        time.sleep(2)
+
+    as_postgres("createdb", "-O", "sure", "dump_test").check_returncode()
+    try:
+        restore = as_postgres(
+            "pg_restore", "--exit-on-error", "--no-owner", "--role=sure", "-d", "dump_test", dump
+        )
+        assert restore.returncode == 0, restore.stderr
+        query = "SELECT count(*), max(version) FROM schema_migrations"
+        restored = as_postgres("psql", "-d", "dump_test", "-tAc", query).stdout.strip()
+        assert restored == _psql(stack, query)
+    finally:
+        as_postgres("dropdb", "dump_test").check_returncode()
+
+
 def test_ai_uses_the_llm_service(stack: OpenhostStack) -> None:
     session = stack.owner_session
     session.get(f"{stack.url}/", timeout=60)

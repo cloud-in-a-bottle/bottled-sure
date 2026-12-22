@@ -23,11 +23,32 @@ commit. The top-level `README.md` is upstream's.
 - `$BOTTLE_APP_DATA_DIR/storage`: Active Storage uploads (Sure's `local` service; `/rails/storage` is a symlink to it).
 - `$BOTTLE_APP_DATA_DIR/secret_key_base`: generated on first boot. Sure derives its Active Record encryption keys from
   it, so it is as important as the database: lose it and encrypted columns can't be read.
+- `$BOTTLE_APP_DATA_DIR/backups/sure_production.dump`: a `pg_dump` of the database, replaced at every start and every
+  6 hours. File-level backups should be restored from this, not from `postgres/`, which they copy while it is in use.
 - `$BOTTLE_APP_TEMP_DIR/redis`: Sidekiq queues and the cache. Recreatable.
 
 The Postgres major version is fixed by `PG_MAJOR` in `bottle/Dockerfile`. `start.sh` refuses to start a cluster made
 by another major version. To move to a new one: `pg_dumpall` with the old image, clear `postgres/`, deploy the new
 image, restore.
+
+#### Restoring the dump
+
+Put `storage/` and `secret_key_base` from the same backup in place first, as the dump's encrypted columns need that key.
+Then, in a shell in the running container (with `DUMP` set to a copy of the dump outside `backups/`, readable by the
+`postgres` user):
+
+```bash
+pg() { setpriv --reuid=postgres --regid=postgres --init-groups "$@"; }
+export PGHOST=/run/sure-postgres
+pg createdb -O sure sure_restored
+pg pg_restore --exit-on-error --no-owner --role=sure -d sure_restored "$DUMP"
+pg psql -d postgres -c "ALTER DATABASE sure_production WITH ALLOW_CONNECTIONS false" \
+  -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'sure_production'" \
+  -c "ALTER DATABASE sure_production RENAME TO sure_replaced" \
+  -c "ALTER DATABASE sure_restored RENAME TO sure_production"
+```
+
+Reload the app, check it, then drop `sure_replaced`.
 
 ### Auth
 
